@@ -62,6 +62,7 @@ def buscar_no_apify(query: str) -> list:
     url = f"https://api.apify.com/v2/acts/{ACTOR_ID}/run-sync-get-dataset-items"
     payload = {
         "keyword": query,
+        "keywords": [query],  # Garante compatibilidade caso o Actor espere array
         "sortBy": "date_posted",
         "datePosted": "past-24h",
         "limit": 15
@@ -75,7 +76,11 @@ def buscar_no_apify(query: str) -> list:
     if resp.status_code not in (200, 201):
         print(f"Erro Apify ({resp.status_code}) na query '{query}': {resp.text[:300]}")
         resp.raise_for_status()
-    return resp.json()
+    
+    dados = resp.json()
+    if dados:
+        print("Amostra do 1º item bruto:", json.dumps(dados[0], ensure_ascii=False)[:500])
+    return dados
 
 def carregar_existentes() -> list:
     if not DATA_FILE.exists():
