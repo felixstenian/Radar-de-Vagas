@@ -19,9 +19,17 @@ BRT = timezone(timedelta(hours=-3))
 # )
 
 # Dividido em 2 queries enxutas para evitar 400 Bad Request por tamanho de query
+# QUERIES = [
+#     'site:linkedin.com/posts ("engenheiro de software" OR "analista de desenvolvimento" OR "desenvolvedor full-stack" OR "desenvolvedor de software") ("remoto" OR "home office") ("pleno" OR "mid" OR "sênior" OR "senior")',
+#     'site:linkedin.com/posts ("desenvolvedor back-end" OR "desenvolvedor front-end" OR "backend" OR "frontend") ("remoto" OR "home office") ("pleno" OR "mid" OR "sênior" OR "senior")'
+# ]
+
 QUERIES = [
-    'site:linkedin.com/posts ("engenheiro de software" OR "analista de desenvolvimento" OR "desenvolvedor full-stack" OR "desenvolvedor de software") ("remoto" OR "home office") ("pleno" OR "mid" OR "sênior" OR "senior")',
-    'site:linkedin.com/posts ("desenvolvedor back-end" OR "desenvolvedor front-end" OR "backend" OR "frontend") ("remoto" OR "home office") ("pleno" OR "mid" OR "sênior" OR "senior")'
+    "vaga engenheiro de software remoto pleno senior linkedin",
+    "vaga desenvolvedor full stack remoto pleno senior linkedin",
+    "vaga desenvolvedor back end remoto pleno senior linkedin",
+    "vaga desenvolvedor front end remoto pleno senior linkedin",
+    "vaga analista de desenvolvimento remoto pleno senior linkedin"
 ]
 
 STACKS = [
@@ -74,26 +82,35 @@ def main():
         resultados = resp.json().get("organic", [])
 
         for item in resultados:
-            link = item.get("link")
-            if not link or link in urls_vistas:
+            link = item.get("link", "")
+            # Filtra em Python apenas posts reais do LinkedIn (substitui o operador site:)
+            if not any(p in link for p in ["linkedin.com/posts/", "linkedin.com/feed/update/"]):
+                continue
+            if link in urls_vistas:
                 continue
             urls_vistas.add(link)
 
-            titulo = item.get("title", "Vaga Tech Remota").split("|")[0].strip()
-            snippet = item.get("snippet", "")
-            senioridade, contrato, techs = extrair_metadados(f"{titulo} {snippet}")
-            data_iso = determinar_data_post(item, agora)
+        # for item in resultados:
+        #     link = item.get("link")
+        #     if not link or link in urls_vistas:
+        #         continue
+        #     urls_vistas.add(link)
 
-            vagas.append({
-                "id": f"gh-{len(vagas)+1}-{int(agora.timestamp())}",
-                "titulo": titulo,
-                "senioridade": senioridade,
-                "contrato": contrato,
-                "tecnologias": techs,
-                "resumo": snippet,
-                "url": link,
-                "data_iso": data_iso
-            })
+        #     titulo = item.get("title", "Vaga Tech Remota").split("|")[0].strip()
+        #     snippet = item.get("snippet", "")
+        #     senioridade, contrato, techs = extrair_metadados(f"{titulo} {snippet}")
+        #     data_iso = determinar_data_post(item, agora)
+
+        #     vagas.append({
+        #         "id": f"gh-{len(vagas)+1}-{int(agora.timestamp())}",
+        #         "titulo": titulo,
+        #         "senioridade": senioridade,
+        #         "contrato": contrato,
+        #         "tecnologias": techs,
+        #         "resumo": snippet,
+        #         "url": link,
+        #         "data_iso": data_iso
+        #     })
 
     saida = {
         "ultima_atualizacao": agora.strftime("%d/%m/%Y às %H:%M"),
