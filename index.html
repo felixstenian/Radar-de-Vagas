@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Radar Vagas Tech Remoto (24h)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen font-sans">
+  <div class="max-w-7xl mx-auto px-4 py-8">
+    <!-- Cabeçalho -->
+    <header class="flex flex-col md:flex-row md:items-center md:justify-between gap-4 border-b border-slate-800 pb-6 mb-8">
+      <div>
+        <h1 class="text-2xl md:text-3xl font-bold text-white tracking-tight">
+          Radar de Vagas Remotas — LinkedIn (24h)
+        </h1>
+        <p class="text-slate-400 text-sm mt-1">
+          Curadoria automática diária para Pleno / Mid-level e Sênior no Brasil
+        </p>
+      </div>
+      <div class="bg-slate-900 border border-slate-800 rounded-xl px-4 py-2.5 text-xs text-slate-300">
+        <span class="inline-block w-2 h-2 rounded-full bg-emerald-400 mr-2"></span>
+        Última sincronização: <strong id="ultima-sync" class="text-white">Carregando...</strong>
+      </div>
+    </header>
+
+    <!-- Barra de Filtros -->
+    <section class="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 mb-8 grid grid-cols-1 md:grid-cols-4 gap-4">
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Buscar palavra-chave</label>
+        <input id="filtro-busca" type="text" placeholder="Ex: Full-stack, Python, fintech..."
+          class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500" />
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Senioridade</label>
+        <select id="filtro-senioridade"
+          class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500">
+          <option value="TODAS">Todas</option>
+          <option value="Pleno / Mid-level">Pleno / Mid-level</option>
+          <option value="Sênior">Sênior</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Contrato</label>
+        <select id="filtro-contrato"
+          class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500">
+          <option value="TODOS">Todos</option>
+          <option value="CLT">CLT</option>
+          <option value="PJ">PJ</option>
+          <option value="CLT ou PJ">CLT ou PJ</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="block text-xs text-slate-400 mb-1">Tecnologia</label>
+        <select id="filtro-tech"
+          class="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-500">
+          <option value="TODAS">Todas as stacks</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- Contador -->
+    <div class="flex items-center justify-between mb-4 text-sm text-slate-400">
+      <span>Exibindo <strong id="contador-vagas" class="text-white">0</strong> oportunidades</span>
+      <button id="btn-limpar" class="text-blue-400 hover:underline text-xs">Limpar filtros</button>
+    </div>
+
+    <!-- Grid de Cards -->
+    <main id="grid-vagas" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"></main>
+  </div>
+
+  <script>
+    let todasVagas = [];
+
+    // Formata "YYYY-MM-DD" para "DD/MM/YYYY (hoje)" ou "DD/MM/YYYY (ontem)"
+    function formatarDataComRelativo(dataIso) {
+      if (!dataIso) return "Data não informada";
+      const [ano, mes, dia] = dataIso.split("-").map(Number);
+      const dataPost = new Date(ano, mes - 1, dia);
+
+      const agora = new Date();
+      const hoje = new Date(agora.getFullYear(), agora.getMonth(), agora.getDate());
+      const ontem = new Date(hoje);
+      ontem.setDate(hoje.getDate() - 1);
+
+      const dataBr = `${String(dia).padStart(2, "0")}/${String(mes).padStart(2, "0")}/${ano}`;
+
+      if (dataPost.getTime() === hoje.getTime()) {
+        return `${dataBr} <span class="text-emerald-400 font-semibold">(hoje)</span>`;
+      }
+      if (dataPost.getTime() === ontem.getTime()) {
+        return `${dataBr} <span class="text-amber-400 font-semibold">(ontem)</span>`;
+      }
+      return dataBr;
+    }
+
+    function popularFiltroTecnologias(vagas) {
+      const selectTech = document.getElementById("filtro-tech");
+      const setTechs = new Set();
+      vagas.forEach(v => (v.tecnologias || []).forEach(t => setTechs.add(t)));
+
+      [...setTechs].sort().forEach(tech => {
+        const opt = document.createElement("option");
+        opt.value = tech;
+        opt.textContent = tech;
+        selectTech.appendChild(opt);
+      });
+    }
+
+    function renderizarCards(lista) {
+      const grid = document.getElementById("grid-vagas");
+      document.getElementById("contador-vagas").textContent = lista.length;
+
+      if (!lista.length) {
+        grid.innerHTML = `
+          <div class="col-span-full text-center py-12 bg-slate-900/50 border border-slate-800 rounded-2xl text-slate-400">
+            Nenhuma vaga encontrada com os filtros atuais.
+          </div>`;
+        return;
+      }
+
+      grid.innerHTML = lista.map(vaga => {
+        const corSen = vaga.senioridade === "Sênior"
+          ? "bg-purple-500/15 text-purple-300 border-purple-500/30"
+          : "bg-sky-500/15 text-sky-300 border-sky-500/30";
+
+        const badgesTech = (vaga.tecnologias || [])
+          .map(t => `<span class="px-2 py-0.5 text-xs rounded-md bg-slate-800 text-slate-300 border border-slate-700">${t}</span>`)
+          .join("");
+
+        return `
+          <article class="bg-slate-900 border border-slate-800 hover:border-slate-700 rounded-2xl p-5 flex flex-col justify-between transition">
+            <div>
+              <div class="flex items-center justify-between gap-2 text-xs text-slate-400 mb-3">
+                <span>📅 ${formatarDataComRelativo(vaga.data_iso)}</span>
+                <span class="px-2.5 py-0.5 rounded-full border text-[11px] font-medium ${corSen}">
+                  ${vaga.senioridade}
+                </span>
+              </div>
+
+              <h2 class="text-base font-semibold text-white leading-snug mb-2">
+                ${vaga.titulo}
+              </h2>
+
+              <div class="mb-3">
+                <span class="inline-block text-[11px] px-2 py-0.5 rounded bg-slate-800/80 text-slate-300">
+                  Modelo: 100% Remoto • ${vaga.contrato}
+                </span>
+              </div>
+
+              <p class="text-sm text-slate-400 line-clamp-4 mb-4">
+                ${vaga.resumo}
+              </p>
+
+              <div class="flex flex-wrap gap-1.5 mb-5">
+                ${badgesTech}
+              </div>
+            </div>
+
+            <a href="${vaga.url}" target="_blank" rel="noopener noreferrer"
+              class="w-full text-center py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition">
+              Ver post no LinkedIn ↗
+            </a>
+          </article>
+        `;
+      }).join("");
+    }
+
+    function aplicarFiltros() {
+      const termo = document.getElementById("filtro-busca").value.toLowerCase().trim();
+      const sen = document.getElementById("filtro-senioridade").value;
+      const contrato = document.getElementById("filtro-contrato").value;
+      const tech = document.getElementById("filtro-tech").value;
+
+      const filtradas = todasVagas.filter(v => {
+        const matchTexto = !termo ||
+          v.titulo.toLowerCase().includes(termo) ||
+          v.resumo.toLowerCase().includes(termo) ||
+          (v.tecnologias || []).some(t => t.toLowerCase().includes(termo));
+
+        const matchSen = sen === "TODAS" || v.senioridade === sen;
+        const matchContrato = contrato === "TODOS" || v.contrato === contrato;
+        const matchTech = tech === "TODAS" || (v.tecnologias || []).includes(tech);
+
+        return matchTexto && matchSen && matchContrato && matchTech;
+      });
+
+      renderizarCards(filtradas);
+    }
+
+    async function inicializar() {
+      try {
+        const res = await fetch(`./vagas.json?t=${Date.now()}`);
+        const data = await res.json();
+        document.getElementById("ultima-sync").textContent = data.ultima_atualizacao || "Recente";
+        todasVagas = data.vagas || [];
+        popularFiltroTecnologias(todasVagas);
+        renderizarCards(todasVagas);
+      } catch (e) {
+        document.getElementById("ultima-sync").textContent = "Aguardando primeira execução da Action";
+        renderizarCards([]);
+      }
+    }
+
+    ["filtro-busca", "filtro-senioridade", "filtro-contrato", "filtro-tech"].forEach(id => {
+      document.getElementById(id).addEventListener("input", aplicarFiltros);
+    });
+
+    document.getElementById("btn-limpar").addEventListener("click", () => {
+      document.getElementById("filtro-busca").value = "";
+      document.getElementById("filtro-senioridade").value = "TODAS";
+      document.getElementById("filtro-contrato").value = "TODOS";
+      document.getElementById("filtro-tech").value = "TODAS";
+      renderizarCards(todasVagas);
+    });
+
+    inicializar();
+  </script>
+</body>
+</html>
