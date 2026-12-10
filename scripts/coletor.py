@@ -90,6 +90,25 @@ def carregar_existentes() -> list:
     except Exception:
         return []
 
+def extrair_data_real_linkedin(url: str, item: dict, agora: datetime) -> datetime | None:
+    """Decodifica o timestamp exato em milissegundos embutido no Snowflake ID da URL do LinkedIn."""
+    # Busca o ID de 19 dígitos após 'activity-' ou 'ugcPost:' ou 'groupPost:'
+    match = re.search(r"(?:activity[:-]|ugcPost:|groupPost:\d+-)(\d{19})", url)
+    if not match:
+        # Tenta pegar do campo activity_id do JSON do Apify
+        act_id = str(item.get("activity_id") or "")
+        if act_id.isdigit() and len(act_id) >= 18:
+            match_id = int(act_id)
+        else:
+            return None
+    else:
+        match_id = int(match.group(1))
+
+    # Os 41 bits superiores do ID do LinkedIn representam o timestamp Unix em ms
+    timestamp_ms = match_id >> 22
+    data_post_utc = datetime.fromtimestamp(timestamp_ms / 1000.0, tz=timezone.utc)
+    return data_post_utc.astimezone(BRT)
+
 def main():
     if not APIFY_TOKEN:
         raise RuntimeError("Variável de ambiente APIFY_TOKEN não configurada.")
@@ -109,8 +128,6 @@ def main():
             reshared = item.get("reshared_post") or item.get("shared_post") or {}
             texto_principal = (item.get("text") or item.get("postText") or item.get("content") or "").strip()
             texto_compartilhado = (reshared.get("text") or reshared.get("content") or "").strip()
-
-            # Prioriza o texto mais completo (útil quando alguém apenas reposta comentando "Boa vaga!")
             texto = texto_compartilhado if len(texto_compartilhado) > len(texto_principal) else texto_principal
 
             link = (
@@ -124,9 +141,23 @@ def main():
             if len(texto) < 40 or not link or link in urls_vistas:
                 continue
 
+            # Calcula a data REAL da publicação pelo ID da URL
+            data_real = extrair_data_real_linkedin(link, item, agora)
+            if not data_real:
+                continue
+
+            # Descarta posts com mais de 36 horas (mantém apenas hoje e ontem)
+            horas_atras = (agora - data_real).total_seconds() / 3600
+            if horas_atras > 36 or horas_atras < -2:
+                continue
+
+            # Ignora perfis "Open to Work" buscando emprego (ex: "Starting 2026 open to new...", "Busco por vaga...")
+            if re.search(r"\b(open\s*to\s*work|busco\s*(por\s*)?vaga|em\s*busca\s*de\s*(recoloca|oportunidade))\b", texto.lower()):
+                continue
+
             urls_vistas.add(link)
             senioridade, contrato, techs = extrair_metadados(texto)
-            data_iso = normalizar_data_post(item, agora)
+            data_iso = data_real.strftime("%Y-%m-%d")
 
             linhas = [l.strip() for l in texto.split("\n") if len(l.strip()) > 12]
             titulo = (linhas[0] if linhas else "Vaga Tech Remota")[:95]
