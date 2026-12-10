@@ -3,7 +3,8 @@ name: Atualizar Vagas LinkedIn 24h
 on:
   schedule:
     - cron: '0 11 * * *' # Roda todo dia às 08:00 (Horário de Brasília)
-  workflow_dispatch:
+    - cron: '0 18 * * *' # Roda todo dia às 15:00 (Horário de Brasília)
+  workflow_dispatch:     # Opcional: permite rodar manualmente pela aba Actions
 
 permissions:
   contents: write        # Permissão para commitar o vagas.json atualizado
