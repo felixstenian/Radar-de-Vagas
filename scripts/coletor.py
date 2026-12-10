@@ -13,12 +13,16 @@ BRT = timezone(timedelta(hours=-3))
 DATA_FILE = Path("vagas.json")
 
 # Queries enxutas para economizar créditos do plano gratuito ($5/mês) e maximizar resultados
+# QUERIES = [
+#     "vaga desenvolvedor remoto",
+#     "vaga engenheiro de software remoto",
+#     "vaga full stack remoto",
+#     "vaga backend remoto",
+#     "vaga frontend remoto"
+# ]
 QUERIES = [
-    "vaga desenvolvedor full stack remoto",
-    "vaga engenheiro de software remoto",
-    "vaga desenvolvedor backend remoto",
-    "vaga desenvolvedor frontend remoto",
-    "vaga analista de desenvolvimento remoto"
+    'vaga remoto (desenvolvedor OR "engenheiro de software" OR "analista de desenvolvimento")',
+    'vaga remoto ("full stack" OR fullstack OR backend OR frontend)'
 ]
 
 STACKS = [
@@ -61,10 +65,10 @@ def normalizar_data_post(item: dict, agora: datetime) -> str:
 def buscar_no_apify(query: str) -> list:
     url = f"https://api.apify.com/v2/acts/{ACTOR_ID}/run-sync-get-dataset-items"
     payload = {
-        "keyword": query,
-        "sortBy": "date_posted",
-        "datePosted": "past-24h",
-        "limit": 20
+        "search_query": query,
+        "sort_by": "date_posted",
+        "date_posted": "past-24h",
+        "limit": 50
     }
     resp = httpx.post(
         url,
