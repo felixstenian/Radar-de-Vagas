@@ -4,16 +4,25 @@ import re
 from datetime import datetime, timezone, timedelta
 import httpx
 
-SERPER_API_KEY = os.environ["SERPER_API_KEY"]
+# SERPER_API_KEY = os.environ["SERPER_API_KEY"]
+# SERPER_API_KEY = os.environ["SERPER_API_KEY"].strip()
+SERPER_API_KEY = os.getenv("SERPER_API_KEY", "").strip()
+
 BRT = timezone(timedelta(hours=-3))
 
-QUERY_BOOLEANA = (
-    'site:linkedin.com/posts '
-    '("engenheiro de software" OR "analista de desenvolvimento" OR "desenvolvedor full-stack" '
-    'OR "desenvolvedor de software" OR "desenvolvedor back-end" OR "desenvolvedor front-end") '
-    '("remoto" OR "home office" OR "home-office") '
-    '("pleno" OR "mid" OR "mid-level" OR "sênior" OR "senior")'
-)
+# QUERY_BOOLEANA = (
+#     'site:linkedin.com/posts '
+#     '("engenheiro de software" OR "analista de desenvolvimento" OR "desenvolvedor full-stack" '
+#     'OR "desenvolvedor de software" OR "desenvolvedor back-end" OR "desenvolvedor front-end") '
+#     '("remoto" OR "home office" OR "home-office") '
+#     '("pleno" OR "mid" OR "mid-level" OR "sênior" OR "senior")'
+# )
+
+# Dividido em 2 queries enxutas para evitar 400 Bad Request por tamanho de query
+QUERIES = [
+    'site:linkedin.com/posts ("engenheiro de software" OR "analista de desenvolvimento" OR "desenvolvedor full-stack" OR "desenvolvedor de software") ("remoto" OR "home office") ("pleno" OR "mid" OR "sênior" OR "senior")',
+    'site:linkedin.com/posts ("desenvolvedor back-end" OR "desenvolvedor front-end" OR "backend" OR "frontend") ("remoto" OR "home office") ("pleno" OR "mid" OR "sênior" OR "senior")'
+]
 
 STACKS = [
     "Python", "Node.js", "React", "Angular", "TypeScript", "JavaScript",
@@ -40,34 +49,51 @@ def determinar_data_post(item: dict, agora: datetime) -> str:
     return data_ref.strftime("%Y-%m-%d")
 
 def main():
-    resp = httpx.post(
-        "https://google.serper.dev/search",
-        headers={"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"},
-        json={"q": QUERY_BOOLEANA, "gl": "br", "hl": "pt-br", "tbs": "qdr:d", "num": 30},
-        timeout=25
-    )
-    resp.raise_for_status()
-    resultados = resp.json().get("organic", [])
-
     agora = datetime.now(BRT)
     vagas = []
+    urls_vistas = set()
 
-    for i, item in enumerate(resultados, 1):
-        titulo = item.get("title", "Vaga Tech Remota").split("|")[0].strip()
-        snippet = item.get("snippet", "")
-        senioridade, contrato, techs = extrair_metadados(f"{titulo} {snippet}")
-        data_iso = determinar_data_post(item, agora)
+    for query in QUERIES:
+        resp = httpx.post(
+            "https://google.serper.dev/search",
+            headers={"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"},
+            json={
+                "q": query,
+                "gl": "br",
+                "hl": "pt-br",
+                "tbs": "qdr:d",
+                "num": 20  # Máximo seguro aceito pelo Serper.dev
+            },
+            timeout=25
+        )
 
-        vagas.append({
-            "id": f"gh-{i}-{int(agora.timestamp())}",
-            "titulo": titulo,
-            "senioridade": senioridade,
-            "contrato": contrato,
-            "tecnologias": techs,
-            "resumo": snippet,
-            "url": item.get("link"),
-            "data_iso": data_iso
-        })
+        if resp.status_code != 200:
+            print(f"Erro Serper ({resp.status_code}): {resp.text}")
+            resp.raise_for_status()
+
+        resultados = resp.json().get("organic", [])
+
+        for item in resultados:
+            link = item.get("link")
+            if not link or link in urls_vistas:
+                continue
+            urls_vistas.add(link)
+
+            titulo = item.get("title", "Vaga Tech Remota").split("|")[0].strip()
+            snippet = item.get("snippet", "")
+            senioridade, contrato, techs = extrair_metadados(f"{titulo} {snippet}")
+            data_iso = determinar_data_post(item, agora)
+
+            vagas.append({
+                "id": f"gh-{len(vagas)+1}-{int(agora.timestamp())}",
+                "titulo": titulo,
+                "senioridade": senioridade,
+                "contrato": contrato,
+                "tecnologias": techs,
+                "resumo": snippet,
+                "url": link,
+                "data_iso": data_iso
+            })
 
     saida = {
         "ultima_atualizacao": agora.strftime("%d/%m/%Y às %H:%M"),
@@ -77,6 +103,47 @@ def main():
 
     with open("vagas.json", "w", encoding="utf-8") as f:
         json.dump(saida, f, ensure_ascii=False, indent=2)
+
+    print(f"Sucesso! {len(vagas)} vagas salvas.")
+
+# def main():
+#     resp = httpx.post(
+#         "https://google.serper.dev/search",
+#         headers={"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"},
+#         json={"q": QUERY_BOOLEANA, "gl": "br", "hl": "pt-br", "tbs": "qdr:d", "num": 30},
+#         timeout=25
+#     )
+#     resp.raise_for_status()
+#     resultados = resp.json().get("organic", [])
+
+#     agora = datetime.now(BRT)
+#     vagas = []
+
+#     for i, item in enumerate(resultados, 1):
+#         titulo = item.get("title", "Vaga Tech Remota").split("|")[0].strip()
+#         snippet = item.get("snippet", "")
+#         senioridade, contrato, techs = extrair_metadados(f"{titulo} {snippet}")
+#         data_iso = determinar_data_post(item, agora)
+
+#         vagas.append({
+#             "id": f"gh-{i}-{int(agora.timestamp())}",
+#             "titulo": titulo,
+#             "senioridade": senioridade,
+#             "contrato": contrato,
+#             "tecnologias": techs,
+#             "resumo": snippet,
+#             "url": item.get("link"),
+#             "data_iso": data_iso
+#         })
+
+#     saida = {
+#         "ultima_atualizacao": agora.strftime("%d/%m/%Y às %H:%M"),
+#         "total": len(vagas),
+#         "vagas": vagas
+#     }
+
+#     with open("vagas.json", "w", encoding="utf-8") as f:
+#         json.dump(saida, f, ensure_ascii=False, indent=2)
 
 if __name__ == "__main__":
     main()
