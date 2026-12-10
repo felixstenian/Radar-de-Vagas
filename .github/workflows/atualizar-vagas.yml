@@ -31,6 +31,11 @@ jobs:
           SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
         run: python scripts/coletor.py
 
+      - name: Executar busca no Apify (24h)
+        env:
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+        run: python scripts/coletor.py
+
       - name: Salvar alterações no vagas.json
         run: |
           git config --local user.email "actions@github.com"

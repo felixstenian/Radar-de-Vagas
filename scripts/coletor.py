@@ -2,44 +2,34 @@ import os
 import json
 import re
 from datetime import datetime, timezone, timedelta
+from pathlib import Path
 import httpx
 
-# SERPER_API_KEY = os.environ["SERPER_API_KEY"]
-# SERPER_API_KEY = os.environ["SERPER_API_KEY"].strip()
-SERPER_API_KEY = os.getenv("SERPER_API_KEY", "").strip()
+APIFY_TOKEN = os.getenv("APIFY_TOKEN", "").strip()
+# Actor que busca posts do LinkedIn sem precisar de cookies da sua conta
+ACTOR_ID = "apimaestro~linkedin-posts-search-scraper-no-cookies"
 
 BRT = timezone(timedelta(hours=-3))
+DATA_FILE = Path("vagas.json")
 
-# QUERY_BOOLEANA = (
-#     'site:linkedin.com/posts '
-#     '("engenheiro de software" OR "analista de desenvolvimento" OR "desenvolvedor full-stack" '
-#     'OR "desenvolvedor de software" OR "desenvolvedor back-end" OR "desenvolvedor front-end") '
-#     '("remoto" OR "home office" OR "home-office") '
-#     '("pleno" OR "mid" OR "mid-level" OR "sênior" OR "senior")'
-# )
-
-# Dividido em 2 queries enxutas para evitar 400 Bad Request por tamanho de query
-# QUERIES = [
-#     'site:linkedin.com/posts ("engenheiro de software" OR "analista de desenvolvimento" OR "desenvolvedor full-stack" OR "desenvolvedor de software") ("remoto" OR "home office") ("pleno" OR "mid" OR "sênior" OR "senior")',
-#     'site:linkedin.com/posts ("desenvolvedor back-end" OR "desenvolvedor front-end" OR "backend" OR "frontend") ("remoto" OR "home office") ("pleno" OR "mid" OR "sênior" OR "senior")'
-# ]
-
+# Queries enxutas para economizar créditos do plano gratuito ($5/mês) e maximizar resultados
 QUERIES = [
-    "vaga engenheiro de software remoto pleno senior linkedin",
-    "vaga desenvolvedor full stack remoto pleno senior linkedin",
-    "vaga desenvolvedor back end remoto pleno senior linkedin",
-    "vaga desenvolvedor front end remoto pleno senior linkedin",
-    "vaga analista de desenvolvimento remoto pleno senior linkedin"
+    "vaga desenvolvedor full stack remoto",
+    "vaga engenheiro de software remoto",
+    "vaga desenvolvedor backend remoto",
+    "vaga desenvolvedor frontend remoto",
+    "vaga analista de desenvolvimento remoto"
 ]
 
 STACKS = [
     "Python", "Node.js", "React", "Angular", "TypeScript", "JavaScript",
-    "Java", "C#", ".NET", "Go", "AWS", "Docker", "PostgreSQL", "Next.js", "FastAPI"
+    "Java", "C#", ".NET", "Go", "AWS", "Docker", "PostgreSQL", "Next.js",
+    "FastAPI", "Vue", "PHP", "Laravel", "Spring", "Kubernetes", "SQL", "MongoDB"
 ]
 
 def extrair_metadados(texto: str):
     t = texto.lower()
-    senioridade = "Sênior" if any(k in t for k in ["sênior", "senior", "sr"]) else "Pleno / Mid-level"
+    senioridade = "Sênior" if re.search(r"\b(s[êe]nior|senior|sr)\b", t) else "Pleno / Mid-level"
     contrato = (
         "CLT ou PJ" if ("clt" in t and "pj" in t)
         else ("CLT" if "clt" in t else ("PJ" if "pj" in t else "Não informado"))
@@ -47,120 +37,119 @@ def extrair_metadados(texto: str):
     techs = [s for s in STACKS if re.search(rf"\b{re.escape(s.lower())}\b", t)]
     return senioridade, contrato, techs or ["Geral"]
 
-def determinar_data_post(item: dict, agora: datetime) -> str:
-    """Retorna YYYY-MM-DD ajustado caso o snippet indique 'há 1 dia'."""
-    date_str = (item.get("date") or "").lower()
-    if "1 dia" in date_str or "1 day" in date_str or "ontem" in date_str:
-        data_ref = agora - timedelta(days=1)
-    else:
-        data_ref = agora
-    return data_ref.strftime("%Y-%m-%d")
+def normalizar_data_post(item: dict, agora: datetime) -> str:
+    """Converte a data retornada pelo Apify para YYYY-MM-DD (BRT)."""
+    # Tenta campos ISO ou timestamp comuns nos Actors do Apify
+    for campo in ("postedAt", "publishedAt", "date", "createdAt", "time"):
+        val = item.get(campo)
+        if not val:
+            continue
+        if isinstance(val, dict):
+            val = val.get("date") or val.get("timestamp") or val.get("text") or ""
+        val_str = str(val).strip()
+
+        # Se vier timestamp ISO (ex: 2026-12-10T12:30:00.000Z)
+        if re.match(r"^\d{4}-\d{2}-\d{2}", val_str):
+            return val_str[:10]
+
+        # Se vier texto relativo (ex: "1d", "1 dia", "yesterday", "ontem")
+        if re.search(r"\b(1\s*d|1\s*dia|1\s*day|ontem|yesterday)\b", val_str.lower()):
+            return (agora - timedelta(days=1)).strftime("%Y-%m-%d")
+
+    return agora.strftime("%Y-%m-%d")
+
+def buscar_no_apify(query: str) -> list:
+    url = f"https://api.apify.com/v2/acts/{ACTOR_ID}/run-sync-get-dataset-items"
+    payload = {
+        "keyword": query,
+        "sortBy": "date_posted",
+        "datePosted": "past-24h",
+        "limit": 15
+    }
+    resp = httpx.post(
+        url,
+        params={"token": APIFY_TOKEN},
+        json=payload,
+        timeout=120  # Actors de scraping levam de 15s a 60s para finalizar
+    )
+    if resp.status_code not in (200, 201):
+        print(f"Erro Apify ({resp.status_code}) na query '{query}': {resp.text[:300]}")
+        resp.raise_for_status()
+    return resp.json()
+
+def carregar_existentes() -> list:
+    if not DATA_FILE.exists():
+        return []
+    try:
+        dados = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+        return dados.get("vagas", [])
+    except Exception:
+        return []
 
 def main():
+    if not APIFY_TOKEN:
+        raise RuntimeError("Variável de ambiente APIFY_TOKEN não configurada.")
+
     agora = datetime.now(BRT)
-    vagas = []
+    limite_iso = (agora - timedelta(days=3)).strftime("%Y-%m-%d")
+
+    novas_vagas = []
     urls_vistas = set()
 
     for query in QUERIES:
-        resp = httpx.post(
-            "https://google.serper.dev/search",
-            headers={"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"},
-            json={
-                "q": query,
-                "gl": "br",
-                "hl": "pt-br",
-                "tbs": "qdr:d",
-                "num": 20  # Máximo seguro aceito pelo Serper.dev
-            },
-            timeout=25
-        )
+        print(f"Buscando no Apify: '{query}'...")
+        itens = buscar_no_apify(query)
+        print(f"  -> {len(itens)} posts retornados.")
 
-        if resp.status_code != 200:
-            print(f"Erro Serper ({resp.status_code}): {resp.text}")
-            resp.raise_for_status()
+        for item in itens:
+            texto = (item.get("text") or item.get("postText") or item.get("commentary") or "").strip()
+            link = (item.get("url") or item.get("postUrl") or item.get("link") or "").split("?")[0]
 
-        resultados = resp.json().get("organic", [])
-
-        for item in resultados:
-            link = item.get("link", "")
-            # Filtra em Python apenas posts reais do LinkedIn (substitui o operador site:)
-            if not any(p in link for p in ["linkedin.com/posts/", "linkedin.com/feed/update/"]):
+            if len(texto) < 40 or not link or link in urls_vistas:
                 continue
-            if link in urls_vistas:
-                continue
+
+            # Filtra estágio/júnior caso venham misturados no feed
+            if re.search(r"\b(est[áa]gio|estagi[áa]rio|j[úu]nior|junior|jr)\b", texto.lower()):
+                if not re.search(r"\b(pleno|mid|s[êe]nior|senior|sr)\b", texto.lower()):
+                    continue
+
             urls_vistas.add(link)
+            senioridade, contrato, techs = extrair_metadados(texto)
+            data_iso = normalizar_data_post(item, agora)
 
-        # for item in resultados:
-        #     link = item.get("link")
-        #     if not link or link in urls_vistas:
-        #         continue
-        #     urls_vistas.add(link)
+            linhas = [l.strip() for l in texto.split("\n") if len(l.strip()) > 12]
+            titulo = (linhas[0] if linhas else "Vaga Tech Remota")[:95]
+            resumo = texto[:380] + ("..." if len(texto) > 380 else "")
 
-        #     titulo = item.get("title", "Vaga Tech Remota").split("|")[0].strip()
-        #     snippet = item.get("snippet", "")
-        #     senioridade, contrato, techs = extrair_metadados(f"{titulo} {snippet}")
-        #     data_iso = determinar_data_post(item, agora)
+            novas_vagas.append({
+                "id": f"apify-{len(novas_vagas)+1}-{int(agora.timestamp())}",
+                "titulo": titulo,
+                "senioridade": senioridade,
+                "contrato": contrato,
+                "tecnologias": techs,
+                "resumo": resumo,
+                "url": link,
+                "data_iso": data_iso
+            })
 
-        #     vagas.append({
-        #         "id": f"gh-{len(vagas)+1}-{int(agora.timestamp())}",
-        #         "titulo": titulo,
-        #         "senioridade": senioridade,
-        #         "contrato": contrato,
-        #         "tecnologias": techs,
-        #         "resumo": snippet,
-        #         "url": link,
-        #         "data_iso": data_iso
-        #     })
+    # Mescla com vagas já salvas (mantendo até 3 dias e removendo duplicatas por URL)
+    existentes = carregar_existentes()
+    mapa_final = {}
+    for vaga in [*novas_vagas, *existentes]:
+        u = vaga.get("url")
+        d = vaga.get("data_iso", "")
+        if u and (not d or d >= limite_iso) and u not in mapa_final:
+            mapa_final[u] = vaga
 
+    lista_final = list(mapa_final.values())
     saida = {
         "ultima_atualizacao": agora.strftime("%d/%m/%Y às %H:%M"),
-        "total": len(vagas),
-        "vagas": vagas
+        "total": len(lista_final),
+        "vagas": lista_final
     }
 
-    with open("vagas.json", "w", encoding="utf-8") as f:
-        json.dump(saida, f, ensure_ascii=False, indent=2)
-
-    print(f"Sucesso! {len(vagas)} vagas salvas.")
-
-# def main():
-#     resp = httpx.post(
-#         "https://google.serper.dev/search",
-#         headers={"X-API-KEY": SERPER_API_KEY, "Content-Type": "application/json"},
-#         json={"q": QUERY_BOOLEANA, "gl": "br", "hl": "pt-br", "tbs": "qdr:d", "num": 30},
-#         timeout=25
-#     )
-#     resp.raise_for_status()
-#     resultados = resp.json().get("organic", [])
-
-#     agora = datetime.now(BRT)
-#     vagas = []
-
-#     for i, item in enumerate(resultados, 1):
-#         titulo = item.get("title", "Vaga Tech Remota").split("|")[0].strip()
-#         snippet = item.get("snippet", "")
-#         senioridade, contrato, techs = extrair_metadados(f"{titulo} {snippet}")
-#         data_iso = determinar_data_post(item, agora)
-
-#         vagas.append({
-#             "id": f"gh-{i}-{int(agora.timestamp())}",
-#             "titulo": titulo,
-#             "senioridade": senioridade,
-#             "contrato": contrato,
-#             "tecnologias": techs,
-#             "resumo": snippet,
-#             "url": item.get("link"),
-#             "data_iso": data_iso
-#         })
-
-#     saida = {
-#         "ultima_atualizacao": agora.strftime("%d/%m/%Y às %H:%M"),
-#         "total": len(vagas),
-#         "vagas": vagas
-#     }
-
-#     with open("vagas.json", "w", encoding="utf-8") as f:
-#         json.dump(saida, f, ensure_ascii=False, indent=2)
+    DATA_FILE.write_text(json.dumps(saida, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Concluído! {len(novas_vagas)} novas | {len(lista_final)} ativas no dashboard.")
 
 if __name__ == "__main__":
     main()
