@@ -13,17 +13,17 @@ BRT = timezone(timedelta(hours=-3))
 DATA_FILE = Path("vagas.json")
 
 # Queries enxutas para economizar créditos do plano gratuito ($5/mês) e maximizar resultados
-# QUERIES = [
-#     "vaga desenvolvedor remoto",
-#     "vaga engenheiro de software remoto",
-#     "vaga full stack remoto",
-#     "vaga backend remoto",
-#     "vaga frontend remoto"
-# ]
 QUERIES = [
-    'vaga remoto (desenvolvedor OR "engenheiro de software" OR "analista de desenvolvimento")',
-    'vaga remoto ("full stack" OR fullstack OR backend OR frontend)'
+    "vaga desenvolvedor remoto",
+    "vaga engenheiro de software remoto",
+    "vaga full stack remoto",
+    "vaga backend remoto",
+    "vaga frontend remoto"
 ]
+# QUERIES = [
+#     'vaga remoto (desenvolvedor OR "engenheiro de software" OR "analista de desenvolvimento")',
+#     'vaga remoto ("full stack" OR fullstack OR backend OR frontend)'
+# ]
 
 STACKS = [
     "Python", "Node.js", "React", "Angular", "TypeScript", "JavaScript",
