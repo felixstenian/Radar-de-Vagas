@@ -62,10 +62,9 @@ def buscar_no_apify(query: str) -> list:
     url = f"https://api.apify.com/v2/acts/{ACTOR_ID}/run-sync-get-dataset-items"
     payload = {
         "keyword": query,
-        "keywords": [query],  # Garante compatibilidade caso o Actor espere array
         "sortBy": "date_posted",
         "datePosted": "past-24h",
-        "limit": 15
+        "limit": 20
     }
     resp = httpx.post(
         url,
@@ -79,7 +78,7 @@ def buscar_no_apify(query: str) -> list:
     
     dados = resp.json()
     if dados:
-        print("Amostra do 1º item bruto:", json.dumps(dados[0], ensure_ascii=False)[:500])
+        print("Chaves disponíveis no item:", list(dados[0].keys()))
     return dados
 
 def carregar_existentes() -> list:
@@ -107,16 +106,23 @@ def main():
         print(f"  -> {len(itens)} posts retornados.")
 
         for item in itens:
-            texto = (item.get("text") or item.get("postText") or item.get("commentary") or "").strip()
-            link = (item.get("url") or item.get("postUrl") or item.get("link") or "").split("?")[0]
+            reshared = item.get("reshared_post") or item.get("shared_post") or {}
+            texto_principal = (item.get("text") or item.get("postText") or item.get("content") or "").strip()
+            texto_compartilhado = (reshared.get("text") or reshared.get("content") or "").strip()
+
+            # Prioriza o texto mais completo (útil quando alguém apenas reposta comentando "Boa vaga!")
+            texto = texto_compartilhado if len(texto_compartilhado) > len(texto_principal) else texto_principal
+
+            link = (
+                item.get("post_url")
+                or item.get("url")
+                or item.get("postUrl")
+                or item.get("share_url")
+                or ""
+            ).split("?")[0]
 
             if len(texto) < 40 or not link or link in urls_vistas:
                 continue
-
-            # Filtra estágio/júnior caso venham misturados no feed
-            if re.search(r"\b(est[áa]gio|estagi[áa]rio|j[úu]nior|junior|jr)\b", texto.lower()):
-                if not re.search(r"\b(pleno|mid|s[êe]nior|senior|sr)\b", texto.lower()):
-                    continue
 
             urls_vistas.add(link)
             senioridade, contrato, techs = extrair_metadados(texto)
