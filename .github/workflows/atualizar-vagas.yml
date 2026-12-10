@@ -26,11 +26,6 @@ jobs:
       - name: Rodar testes de unidade
         run: python -m unittest discover -s tests
 
-      - name: Executar busca das últimas 24h
-        env:
-          SERPER_API_KEY: ${{ secrets.SERPER_API_KEY }}
-        run: python scripts/coletor.py
-
       - name: Executar busca no Apify (24h)
         env:
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
