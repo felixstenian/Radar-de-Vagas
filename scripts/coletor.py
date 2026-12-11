@@ -38,6 +38,10 @@ GITHUB_REPOS = [
     "backend-br/vagas",
     "frontend-br/vagas",
     "react-brasil/vagas",
+    "backend-br/vagas",
+    "react-brasil/vagas",
+    "soujava/vagas-java",
+    "phpdevbr/vagas",
 ]
 
 GUPY_TERMS = [
@@ -222,6 +226,9 @@ def coletar_github_issues(agora: datetime, urls_vistas: set[str]) -> list[dict]:
             params={"state": "open", "sort": "created", "direction": "desc", "per_page": 30},
             timeout=30,
         )
+        if resp.status_code != 200:
+            print(f"[GITHUB] Aviso HTTP {resp.status_code} ao consultar '{repo}' — pulando.")
+            continue
         resp.raise_for_status()
 
         for issue in resp.json():
