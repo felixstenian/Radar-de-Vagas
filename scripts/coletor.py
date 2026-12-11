@@ -1,112 +1,102 @@
 import os
-import json
 import re
+import json
+import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import httpx
 
+BRT = timezone(timedelta(hours=-3))
+ARQUIVO_SAIDA = Path("vagas.json")
+
+# Feature Flags controladas via variáveis de ambiente
+def env_bool(nome: str, padrao: bool) -> bool:
+    val = os.getenv(nome)
+    if val is None:
+        return padrao
+    return val.strip().lower() in ("1", "true", "yes", "on")
+
+
+ENABLE_APIFY = env_bool("ENABLE_APIFY", False)
+ENABLE_GITHUB_ISSUES = env_bool("ENABLE_GITHUB_ISSUES", True)
+ENABLE_GUPY = env_bool("ENABLE_GUPY", True)
+
+# Tokens opcionais
 APIFY_TOKEN = os.getenv("APIFY_TOKEN", "").strip()
-# Actor que busca posts do LinkedIn sem precisar de cookies da sua conta
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
 ACTOR_ID = "apimaestro~linkedin-posts-search-scraper-no-cookies"
 
-BRT = timezone(timedelta(hours=-3))
-DATA_FILE = Path("vagas.json")
-
-# Queries enxutas para economizar créditos do plano gratuito ($5/mês) e maximizar resultados
-QUERIES = [
-    "vaga desenvolvedor remoto",
-    "vaga engenheiro de software remoto",
+# Configurações de busca
+APIFY_QUERIES = [
+    "vaga desenvolvedor remoto brasil",
     "vaga full stack remoto",
     "vaga backend remoto",
     "vaga frontend remoto",
-    "vaga desarrollador remoto" # Opcional: para vagas remotas na América Latina em espanhol
-    "#vagasti remoto",
-    "#vagasremotas desenvolvedor",
-    "vaga desenvolvedor remoto brasil",
-    "desenvolvedor pleno remoto",
-    "vacante desarrollador remoto"
-]
-# QUERIES = [
-#     'vaga remoto (desenvolvedor OR "engenheiro de software" OR "analista de desenvolvimento")',
-#     'vaga remoto ("full stack" OR fullstack OR backend OR frontend)'
-# ]
-
-STACKS = [
-    "Python", "Node.js", "React", "Angular", "TypeScript", "JavaScript",
-    "Java", "C#", ".NET", "Go", "AWS", "Docker", "PostgreSQL", "Next.js",
-    "FastAPI", "Vue", "PHP", "Laravel", "Spring", "Kubernetes", "SQL", "MongoDB"
 ]
 
-def extrair_metadados(texto: str):
-    t = texto.lower()
-    senioridade = "Sênior" if re.search(r"\b(s[êe]nior|senior|sr)\b", t) else "Pleno / Mid-level"
-    contrato = (
-        "CLT ou PJ" if ("clt" in t and "pj" in t)
-        else ("CLT" if "clt" in t else ("PJ" if "pj" in t else "Não informado"))
-    )
-    techs = [s for s in STACKS if re.search(rf"\b{re.escape(s.lower())}\b", t)]
-    return senioridade, contrato, techs or ["Geral"]
+GITHUB_REPOS = [
+    "backend-br/vagas",
+    "frontend-br/vagas",
+    "react-brasil/vagas",
+]
 
-def normalizar_data_post(item: dict, agora: datetime) -> str:
-    """Converte a data retornada pelo Apify para YYYY-MM-DD (BRT)."""
-    # Tenta campos ISO ou timestamp comuns nos Actors do Apify
-    for campo in ("postedAt", "publishedAt", "date", "createdAt", "time"):
-        val = item.get(campo)
-        if not val:
-            continue
-        if isinstance(val, dict):
-            val = val.get("date") or val.get("timestamp") or val.get("text") or ""
-        val_str = str(val).strip()
+GUPY_TERMS = [
+    "desenvolvedor",
+    "engenheiro de software",
+    "full stack",
+    "backend",
+    "frontend",
+]
 
-        # Se vier timestamp ISO (ex: 2026-12-10T12:30:00.000Z)
-        if re.match(r"^\d{4}-\d{2}-\d{2}", val_str):
-            return val_str[:10]
+TECH_MAP = {
+    "Python": r"\bpython\b",
+    "Node.js": r"\bnode(?:\.js|js)?\b",
+    "React": r"\breact(?:\.js|js)?\b",
+    "Angular": r"\bangular\b",
+    "TypeScript": r"\btypescript\b",
+    "JavaScript": r"\bjavascript\b",
+    "Java": r"\bjava\b",
+    "C#": r"\bc#\b",
+    ".NET": r"\.net\b",
+    "Go": r"\b(?:golang|go)\b",
+    "AWS": r"\baws\b",
+    "Docker": r"\bdocker\b",
+    "Kubernetes": r"\b(?:kubernetes|k8s)\b",
+    "PostgreSQL": r"\b(?:postgres|postgresql)\b",
+    "SQL": r"\bsql\b",
+    "FastAPI": r"\bfastapi\b",
+    "Django": r"\bdjango\b",
+    "Next.js": r"\bnext(?:\.js|js)?\b",
+    "Spring": r"\bspring(?:\s*boot)?\b",
+    "PHP": r"\bphp\b",
+    "Laravel": r"\blaravel\b",
+}
 
-        # Se vier texto relativo (ex: "1d", "1 dia", "yesterday", "ontem")
-        if re.search(r"\b(1\s*d|1\s*dia|1\s*day|ontem|yesterday)\b", val_str.lower()):
-            return (agora - timedelta(days=1)).strftime("%Y-%m-%d")
 
-    return agora.strftime("%Y-%m-%d")
+def extrair_metadados(texto: str, labels: list[str] | None = None) -> tuple[str, str, list[str]]:
+    base = f"{texto} {' '.join(labels or [])}".lower()
 
-def buscar_no_apify(query: str) -> list:
-    url = f"https://api.apify.com/v2/acts/{ACTOR_ID}/run-sync-get-dataset-items"
-    payload = {
-        "search_query": query,
-        "sort_by": "date_posted",
-        "date_posted": "past-24h",
-        "limit": 50
-    }
-    resp = httpx.post(
-        url,
-        params={"token": APIFY_TOKEN},
-        json=payload,
-        timeout=120  # Actors de scraping levam de 15s a 60s para finalizar
-    )
-    if resp.status_code not in (200, 201):
-        print(f"Erro Apify ({resp.status_code}) na query '{query}': {resp.text[:300]}")
-        resp.raise_for_status()
-    
-    dados = resp.json()
-    if dados:
-        print("Input recebido pelo Actor:", dados[0].get("search_input"))
-        print("Texto amostra:", repr(dados[0].get("text", "")[:120]))
-    return dados
+    if re.search(r"\b(s[eê]nior|senior|sr\.?|especialista|staff|tech\s*lead)\b", base):
+        senioridade = "Sênior"
+    elif re.search(r"\b(j[uú]nior|junior|jr\.?|est[aá]gio|trainee)\b", base):
+        senioridade = "Júnior"
+    else:
+        senioridade = "Pleno / Mid-level"
 
-def carregar_existentes() -> list:
-    if not DATA_FILE.exists():
-        return []
-    try:
-        dados = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-        return dados.get("vagas", [])
-    except Exception:
-        return []
+    if re.search(r"\bclt\b", base):
+        contrato = "CLT"
+    elif re.search(r"\bpj\b", base):
+        contrato = "PJ"
+    else:
+        contrato = "Não informado"
 
-def extrair_data_real_linkedin(url: str, item: dict, agora: datetime) -> datetime | None:
-    """Decodifica o timestamp exato em milissegundos embutido no Snowflake ID da URL do LinkedIn."""
-    # Busca o ID de 19 dígitos após 'activity-' ou 'ugcPost:' ou 'groupPost:'
+    techs = [nome for nome, padrao in TECH_MAP.items() if re.search(padrao, base)]
+    return senioridade, contrato, (techs or ["Geral"])
+
+
+def extrair_data_real_linkedin(url: str, item: dict) -> datetime | None:
     match = re.search(r"(?:activity[:-]|ugcPost:|groupPost:\d+-)(\d{19})", url)
     if not match:
-        # Tenta pegar do campo activity_id do JSON do Apify
         act_id = str(item.get("activity_id") or "")
         if act_id.isdigit() and len(act_id) >= 18:
             match_id = int(act_id)
@@ -115,15 +105,12 @@ def extrair_data_real_linkedin(url: str, item: dict, agora: datetime) -> datetim
     else:
         match_id = int(match.group(1))
 
-    # Os 41 bits superiores do ID do LinkedIn representam o timestamp Unix em ms
     timestamp_ms = match_id >> 22
-    data_post_utc = datetime.fromtimestamp(timestamp_ms / 1000.0, tz=timezone.utc)
-    return data_post_utc.astimezone(BRT)
+    return datetime.fromtimestamp(timestamp_ms / 1000.0, tz=timezone.utc).astimezone(BRT)
+
 
 def eh_vaga_valida_ti(texto: str) -> bool:
     t = texto.lower()
-
-    # 1. Bloqueia spams internacionais comuns e candidatos buscando vaga ("Open to Work")
     blacklist = [
         "bench sales", "hotlist", "c2c", "w2", "linkedin learning",
         "open to work", "#opentowork", "busco vaga", "busco por vaga",
@@ -132,7 +119,6 @@ def eh_vaga_valida_ti(texto: str) -> bool:
     if any(termo in t for termo in blacklist):
         return False
 
-    # 2. Exige idioma Português ou Espanhol (elimina os posts 100% em inglês de US/UK/Índia)
     marcadores_pt_es = [
         "vaga", "vagas", "oportunidade", "oportunidades", "contratando",
         "requisitos", "currículo", "curriculo", "candidatura", "candidatar",
@@ -143,7 +129,6 @@ def eh_vaga_valida_ti(texto: str) -> bool:
     if not any(re.search(rf"\b{p}\b", t) for p in marcadores_pt_es):
         return False
 
-    # 3. Exige que seja vaga de Desenvolvimento / Engenharia de Software
     stack_ou_cargo = [
         "desenvolvedor", "desenvolvedora", "developer", "dev ",
         "engenheiro de software", "engenheira de software", "software engineer",
@@ -156,99 +141,233 @@ def eh_vaga_valida_ti(texto: str) -> bool:
     if not any(termo in t for termo in stack_ou_cargo):
         return False
 
-    # 4. Exige modelo Remoto / Home Office
     modelo_remoto = ["remoto", "remota", "home office", "home-office", "teletrabalho", "remote"]
-    if not any(termo in t for termo in modelo_remoto):
-        return False
+    return any(termo in t for termo in modelo_remoto)
 
-    return True
 
-def main():
+# ==========================================
+# FONTE 1: APIFY (Controlada por Feature Flag)
+# ==========================================
+def coletar_apify(agora: datetime, urls_vistas: set[str]) -> list[dict]:
     if not APIFY_TOKEN:
-        raise RuntimeError("Variável de ambiente APIFY_TOKEN não configurada.")
+        print("[APIFY] Ignorado: APIFY_TOKEN não configurado.")
+        return []
 
-    agora = datetime.now(BRT)
-    limite_iso = (agora - timedelta(days=3)).strftime("%Y-%m-%d")
+    vagas = []
+    url = f"https://api.apify.com/v2/acts/{ACTOR_ID}/run-sync-get-dataset-items"
 
-    novas_vagas = []
-    urls_vistas = set()
-
-    for query in QUERIES:
-        print(f"Buscando no Apify: '{query}'...")
-        itens = buscar_no_apify(query)
-        print(f"  -> {len(itens)} posts retornados.")
-
-        for item in itens:
+    for query in APIFY_QUERIES:
+        print(f"[APIFY] Buscando: '{query}'...")
+        resp = httpx.post(
+            url,
+            params={"token": APIFY_TOKEN},
+            json={"search_query": query, "sort_by": "date_posted", "date_posted": "past-24h", "limit": 30},
+            timeout=120,
+        )
+        resp.raise_for_status()
+        for item in resp.json():
             reshared = item.get("reshared_post") or item.get("shared_post") or {}
-            texto_principal = (item.get("text") or item.get("postText") or item.get("content") or "").strip()
-            texto_compartilhado = (reshared.get("text") or reshared.get("content") or "").strip()
-            texto = texto_compartilhado if len(texto_compartilhado) > len(texto_principal) else texto_principal
+            t1 = (item.get("text") or item.get("content") or "").strip()
+            t2 = (reshared.get("text") or reshared.get("content") or "").strip()
+            texto = t2 if len(t2) > len(t1) else t1
 
-            if not eh_vaga_valida_ti(texto):
-                continue
-
-            link = (
-                item.get("post_url")
-                or item.get("url")
-                or item.get("postUrl")
-                or item.get("share_url")
-                or ""
-            ).split("?")[0]
-
+            link = (item.get("post_url") or item.get("url") or "").split("?")[0]
             if len(texto) < 40 or not link or link in urls_vistas:
                 continue
 
-            # Calcula a data REAL da publicação pelo ID da URL
-            data_real = extrair_data_real_linkedin(link, item, agora)
+            data_real = extrair_data_real_linkedin(link, item)
             if not data_real:
                 continue
 
-            # Descarta posts com mais de 36 horas (mantém apenas hoje e ontem)
             horas_atras = (agora - data_real).total_seconds() / 3600
-            if horas_atras > 36 or horas_atras < -2:
-                continue
-
-            # Ignora perfis "Open to Work" buscando emprego (ex: "Starting 2026 open to new...", "Busco por vaga...")
-            if re.search(r"\b(open\s*to\s*work|busco\s*(por\s*)?vaga|em\s*busca\s*de\s*(recoloca|oportunidade))\b", texto.lower()):
+            if horas_atras > 48 or horas_atras < -2 or not eh_vaga_valida_ti(texto):
                 continue
 
             urls_vistas.add(link)
             senioridade, contrato, techs = extrair_metadados(texto)
-            data_iso = data_real.strftime("%Y-%m-%d")
+            primeira_linha = next((l.strip() for l in texto.splitlines() if l.strip()), "Vaga LinkedIn")
 
-            linhas = [l.strip() for l in texto.split("\n") if len(l.strip()) > 12]
-            titulo = (linhas[0] if linhas else "Vaga Tech Remota")[:95]
-            resumo = texto[:380] + ("..." if len(texto) > 380 else "")
-
-            novas_vagas.append({
-                "id": f"apify-{len(novas_vagas)+1}-{int(agora.timestamp())}",
-                "titulo": titulo,
+            vagas.append({
+                "id": f"apify-{len(vagas)+1}-{int(time.time())}",
+                "fonte": "LinkedIn (Apify)",
+                "titulo": primeira_linha[:95],
                 "senioridade": senioridade,
                 "contrato": contrato,
                 "tecnologias": techs,
-                "resumo": resumo,
+                "resumo": texto[:400] + ("..." if len(texto) > 400 else ""),
                 "url": link,
-                "data_iso": data_iso
+                "data_iso": data_real.strftime("%Y-%m-%d"),
             })
 
-    # Mescla com vagas já salvas (mantendo até 3 dias e removendo duplicatas por URL)
-    existentes = carregar_existentes()
-    mapa_final = {}
-    for vaga in [*novas_vagas, *existentes]:
-        u = vaga.get("url")
-        d = vaga.get("data_iso", "")
-        if u and (not d or d >= limite_iso) and u not in mapa_final:
-            mapa_final[u] = vaga
+    return vagas
 
-    lista_final = list(mapa_final.values())
+
+# ==========================================
+# FONTE 2: GITHUB ISSUES (backend-br, frontend-br, react-brasil)
+# ==========================================
+def coletar_github_issues(agora: datetime, urls_vistas: set[str]) -> list[dict]:
+    vagas = []
+    headers = {"Accept": "application/vnd.github+json"}
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+
+    corte = agora - timedelta(hours=48)
+
+    for repo in GITHUB_REPOS:
+        print(f"[GITHUB] Buscando issues recentes em '{repo}'...")
+        url = f"https://api.github.com/repos/{repo}/issues"
+        resp = httpx.get(
+            url,
+            headers=headers,
+            params={"state": "open", "sort": "created", "direction": "desc", "per_page": 30},
+            timeout=30,
+        )
+        resp.raise_for_status()
+
+        for issue in resp.json():
+            if "pull_request" in issue:
+                continue
+
+            link = (issue.get("html_url") or "").strip()
+            if not link or link in urls_vistas:
+                continue
+
+            criado_em = datetime.fromisoformat(issue["created_at"].replace("Z", "+00:00")).astimezone(BRT)
+            if criado_em < corte:
+                continue
+
+            titulo = (issue.get("title") or "").strip()
+            corpo = (issue.get("body") or "").strip()
+            labels = [lbl.get("name", "") for lbl in issue.get("labels", [])]
+            texto_completo = f"{titulo}\n{' '.join(labels)}\n{corpo}"
+
+            # Exige indicação de trabalho remoto no título, labels ou corpo
+            if not re.search(r"\b(remoto|remota|home\s*office|teletrabalho|remote)\b", texto_completo.lower()):
+                continue
+
+            urls_vistas.add(link)
+            senioridade, contrato, techs = extrair_metadados(texto_completo, labels)
+            resumo_limpo = re.sub(r"[#*`>\-\[\]]", " ", corpo)
+            resumo_limpo = re.sub(r"\s+", " ", resumo_limpo).strip()
+
+            vagas.append({
+                "id": f"gh-{issue['id']}",
+                "fonte": f"GitHub ({repo.split('/')[0]})",
+                "titulo": titulo[:95],
+                "senioridade": senioridade,
+                "contrato": contrato,
+                "tecnologias": techs,
+                "resumo": resumo_limpo[:400] + ("..." if len(resumo_limpo) > 400 else ""),
+                "url": link,
+                "data_iso": criado_em.strftime("%Y-%m-%d"),
+            })
+
+    return vagas
+
+
+# ==========================================
+# FONTE 3: GUPY PORTAL API (Vagas Remotas Brasil)
+# ==========================================
+def coletar_gupy(agora: datetime, urls_vistas: set[str]) -> list[dict]:
+    vagas = []
+    corte = agora - timedelta(hours=48)
+    url = "https://portal.api.gupy.io/api/v1/jobs"
+    headers = {"User-Agent": "Mozilla/5.0 (compatible; RadarDeVagas/1.0)"}
+
+    for termo in GUPY_TERMS:
+        print(f"[GUPY] Buscando vagas remotas para '{termo}'...")
+        resp = httpx.get(
+            url,
+            headers=headers,
+            params={"jobName": termo, "isRemoteWork": "true", "limit": 25},
+            timeout=30,
+        )
+        if resp.status_code != 200:
+            print(f"[GUPY] Aviso HTTP {resp.status_code} para '{termo}'")
+            continue
+
+        dados = resp.json().get("data", [])
+        for job in dados:
+            link = (job.get("jobUrl") or "").split("?")[0]
+            if not link or link in urls_vistas:
+                continue
+
+            pub_str = job.get("publishedDate") or ""
+            if not pub_str:
+                continue
+            pub_dt = datetime.fromisoformat(pub_str.replace("Z", "+00:00")).astimezone(BRT)
+            if pub_dt < corte:
+                continue
+
+            titulo = (job.get("name") or "").strip()
+            empresa = (job.get("careerPageName") or "").strip()
+            descricao = re.sub(r"<[^>]+>", " ", job.get("description") or "")
+            descricao = re.sub(r"\s+", " ", descricao).strip()
+
+            titulo_completo = f"{titulo} — {empresa}" if empresa else titulo
+            texto_analise = f"{titulo_completo}\n{descricao}"
+
+            urls_vistas.add(link)
+            senioridade, contrato, techs = extrair_metadados(texto_analise)
+
+            vagas.append({
+                "id": f"gupy-{job['id']}",
+                "fonte": "Gupy",
+                "titulo": titulo_completo[:95],
+                "senioridade": senioridade,
+                "contrato": contrato,
+                "tecnologias": techs,
+                "resumo": descricao[:400] + ("..." if len(descricao) > 400 else ""),
+                "url": link,
+                "data_iso": pub_dt.strftime("%Y-%m-%d"),
+            })
+
+    return vagas
+
+
+def carregar_existentes(agora: datetime) -> list[dict]:
+    if not ARQUIVO_SAIDA.exists():
+        return []
+    try:
+        dados = json.loads(ARQUIVO_SAIDA.read_text(encoding="utf-8"))
+        limite_dias = (agora - timedelta(days=3)).strftime("%Y-%m-%d")
+        return [v for v in dados.get("vagas", []) if v.get("data_iso", "") >= limite_dias]
+    except Exception:
+        return []
+
+
+def main() -> None:
+    agora = datetime.now(BRT)
+    print(
+        f"Feature Flags -> APIFY={ENABLE_APIFY} | "
+        f"GITHUB_ISSUES={ENABLE_GITHUB_ISSUES} | GUPY={ENABLE_GUPY}"
+    )
+
+    existentes = carregar_existentes(agora)
+    urls_vistas = {v["url"] for v in existentes}
+    novas_vagas: list[dict] = []
+
+    if ENABLE_APIFY:
+        novas_vagas.extend(coletar_apify(agora, urls_vistas))
+
+    if ENABLE_GITHUB_ISSUES:
+        novas_vagas.extend(coletar_github_issues(agora, urls_vistas))
+
+    if ENABLE_GUPY:
+        novas_vagas.extend(coletar_gupy(agora, urls_vistas))
+
+    todas = [*novas_vagas, *existentes]
+    todas.sort(key=lambda x: x.get("data_iso", ""), reverse=True)
+
     saida = {
         "ultima_atualizacao": agora.strftime("%d/%m/%Y às %H:%M"),
-        "total": len(lista_final),
-        "vagas": lista_final
+        "total": len(todas),
+        "vagas": todas,
     }
 
-    DATA_FILE.write_text(json.dumps(saida, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"Concluído! {len(novas_vagas)} novas | {len(lista_final)} ativas no dashboard.")
+    ARQUIVO_SAIDA.write_text(json.dumps(saida, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Concluído! {len(novas_vagas)} novas | {len(todas)} ativas no dashboard.")
+
 
 if __name__ == "__main__":
     main()
