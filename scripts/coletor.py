@@ -18,7 +18,8 @@ QUERIES = [
     "vaga engenheiro de software remoto",
     "vaga full stack remoto",
     "vaga backend remoto",
-    "vaga frontend remoto"
+    "vaga frontend remoto",
+    "vaga desarrollador remoto" # Opcional: para vagas remotas na América Latina em espanhol
 ]
 # QUERIES = [
 #     'vaga remoto (desenvolvedor OR "engenheiro de software" OR "analista de desenvolvimento")',
@@ -113,6 +114,49 @@ def extrair_data_real_linkedin(url: str, item: dict, agora: datetime) -> datetim
     data_post_utc = datetime.fromtimestamp(timestamp_ms / 1000.0, tz=timezone.utc)
     return data_post_utc.astimezone(BRT)
 
+def eh_vaga_valida_ti(texto: str) -> bool:
+    t = texto.lower()
+
+    # 1. Bloqueia spams internacionais comuns e candidatos buscando vaga ("Open to Work")
+    blacklist = [
+        "bench sales", "hotlist", "c2c", "w2", "linkedin learning",
+        "open to work", "#opentowork", "busco vaga", "busco por vaga",
+        "procuro vaga", "em busca de recolocação", "em busca de oportunidade"
+    ]
+    if any(termo in t for termo in blacklist):
+        return False
+
+    # 2. Exige idioma Português ou Espanhol (elimina os posts 100% em inglês de US/UK/Índia)
+    marcadores_pt_es = [
+        "vaga", "vagas", "oportunidade", "oportunidades", "contratando",
+        "requisitos", "currículo", "curriculo", "candidatura", "candidatar",
+        "desenvolvedor", "desenvolvedora", "engenheiro", "engenheira",
+        "trabalho", "trabalhar", "buscamos", "estamos buscando",
+        "desarrollador", "postular", "sueldo"
+    ]
+    if not any(re.search(rf"\b{p}\b", t) for p in marcadores_pt_es):
+        return False
+
+    # 3. Exige que seja vaga de Desenvolvimento / Engenharia de Software
+    stack_ou_cargo = [
+        "desenvolvedor", "desenvolvedora", "developer", "dev ",
+        "engenheiro de software", "engenheira de software", "software engineer",
+        "full stack", "fullstack", "full-stack",
+        "backend", "back-end", "frontend", "front-end",
+        "analista de desenvolvimento", "analista de sistemas",
+        "python", "node.js", "nodejs", "react", "angular", "typescript",
+        "javascript", "java", "c#", ".net", "php", "golang", "fastapi", "django"
+    ]
+    if not any(termo in t for termo in stack_ou_cargo):
+        return False
+
+    # 4. Exige modelo Remoto / Home Office
+    modelo_remoto = ["remoto", "remota", "home office", "home-office", "teletrabalho", "remote"]
+    if not any(termo in t for termo in modelo_remoto):
+        return False
+
+    return True
+
 def main():
     if not APIFY_TOKEN:
         raise RuntimeError("Variável de ambiente APIFY_TOKEN não configurada.")
@@ -133,6 +177,9 @@ def main():
             texto_principal = (item.get("text") or item.get("postText") or item.get("content") or "").strip()
             texto_compartilhado = (reshared.get("text") or reshared.get("content") or "").strip()
             texto = texto_compartilhado if len(texto_compartilhado) > len(texto_principal) else texto_principal
+
+            if not eh_vaga_valida_ti(texto):
+                continue
 
             link = (
                 item.get("post_url")
