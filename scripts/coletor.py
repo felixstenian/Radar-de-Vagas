@@ -20,6 +20,11 @@ QUERIES = [
     "vaga backend remoto",
     "vaga frontend remoto",
     "vaga desarrollador remoto" # Opcional: para vagas remotas na América Latina em espanhol
+    "#vagasti remoto",
+    "#vagasremotas desenvolvedor",
+    "vaga desenvolvedor remoto brasil",
+    "desenvolvedor pleno remoto",
+    "vacante desarrollador remoto"
 ]
 # QUERIES = [
 #     'vaga remoto (desenvolvedor OR "engenheiro de software" OR "analista de desenvolvimento")',
@@ -83,7 +88,8 @@ def buscar_no_apify(query: str) -> list:
     
     dados = resp.json()
     if dados:
-        print("Chaves disponíveis no item:", list(dados[0].keys()))
+        print("Input recebido pelo Actor:", dados[0].get("search_input"))
+        print("Texto amostra:", repr(dados[0].get("text", "")[:120]))
     return dados
 
 def carregar_existentes() -> list:
