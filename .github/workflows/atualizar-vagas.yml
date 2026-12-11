@@ -2,11 +2,11 @@ name: Atualizar Vagas LinkedIn 24h
 
 on:
   schedule:
-    - cron: '0 14 * * *' # Roda todo dia às 11:00 (Horário de Brasília)
-  workflow_dispatch:     # Opcional: permite rodar manualmente pela aba Actions
+    - cron: '17 14 * * 1-5' # Segunda a Sexta às 11:17 (Horário de Brasília)
+  workflow_dispatch:        # Permite rodar manualmente pela aba Actions
 
 permissions:
-  contents: write        # Permissão para commitar o vagas.json atualizado
+  contents: write           # Permissão para commitar o vagas.json atualizado
 
 jobs:
   atualizar:
@@ -22,7 +22,7 @@ jobs:
 
       - name: Instalar dependências
         run: pip install httpx
-      
+
       - name: Rodar testes de unidade
         run: python -m unittest discover -s tests
 
