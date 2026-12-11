@@ -41,6 +41,7 @@ class TestColetorMultiFontes(unittest.TestCase):
         criado_antigo = (self.agora - timedelta(hours=72)).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
         mock_resp = MagicMock()
+        mock_resp.status_code = 200
         mock_resp.json.return_value = [
             {
                 "id": 101,
