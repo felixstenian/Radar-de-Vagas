@@ -1,5 +1,21 @@
 {
-  "ultima_atualizacao": "11/12/2026 às 16:43",
-  "total": 0,
-  "vagas": []
+  "ultima_atualizacao": "11/12/2026 às 17:36",
+  "total": 1,
+  "vagas": [
+    {
+      "id": "gh-6921092038",
+      "fonte": "GitHub (soujava)",
+      "titulo": "[Remoto] Desenvolvedor Java Pleno - Spring Boot - operacoes educacao | Confidencial (vaga via S",
+      "senioridade": "Pleno / Mid-level",
+      "contrato": "CLT",
+      "tecnologias": [
+        "Java",
+        "PostgreSQL",
+        "Spring"
+      ],
+      "resumo": "Nossa empresa Confidencial (vaga via Sylision): a empresa contratante não é nomeada neste anúncio. A seleção é conduzida pela Sylision. Descrição da vaga Atuacao em produtos de educacao, no projeto de operacao e atendimento. O foco desta posicao e servicos transacionais e eventos, com Java e Spring Boot. O problema de negocio e continuidade de jornadas de aprendizagem e consistencia de matriculas....",
+      "url": "https://github.com/soujava/vagas-java/issues/1999",
+      "data_iso": "2026-12-10"
+    }
+  ]
 }
