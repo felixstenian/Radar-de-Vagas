@@ -1,12 +1,12 @@
-name: Atualizar Vagas LinkedIn 24h
+name: Atualizar Vagas Remotas 24h
 
 on:
   schedule:
-    - cron: '17 14 * * 1-5' # Segunda a Sexta às 11:17 (Horário de Brasília)
-  workflow_dispatch:        # Permite rodar manualmente pela aba Actions
+    - cron: '17 14 * * 1-5' # Segunda a Sexta às 11:17 BRT
+  workflow_dispatch:
 
 permissions:
-  contents: write           # Permissão para commitar o vagas.json atualizado
+  contents: write
 
 jobs:
   atualizar:
@@ -26,9 +26,13 @@ jobs:
       - name: Rodar testes de unidade
         run: python -m unittest discover -s tests
 
-      - name: Executar busca no Apify (24h)
+      - name: Executar coletor de vagas
         env:
+          ENABLE_APIFY: 'false'
+          ENABLE_GITHUB_ISSUES: 'true'
+          ENABLE_GUPY: 'true'
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python scripts/coletor.py
 
       - name: Salvar alterações no vagas.json
@@ -36,4 +40,4 @@ jobs:
           git config --local user.email "actions@github.com"
           git config --local user.name "GitHub Actions"
           git add vagas.json
-          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: atualiza vagas 24h" && git push)
+          git diff --quiet && git diff --staged --quiet || (git commit -m "chore: atualiza vagas remotas" && git push)
