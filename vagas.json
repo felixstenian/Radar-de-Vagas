@@ -1,7 +1,22 @@
 {
-  "ultima_atualizacao": "16/12/2026 às 04:01",
-  "total": 2,
+  "ultima_atualizacao": "16/12/2026 às 19:14",
+  "total": 3,
   "vagas": [
+    {
+      "id": "gh-7052442370",
+      "fonte": "GitHub (soujava)",
+      "titulo": "[Remoto] Desenvolvedor Java Pleno - Spring Boot - operacoes energia | Confidencial (vaga via Sy",
+      "senioridade": "Pleno / Mid-level",
+      "contrato": "CLT",
+      "tecnologias": [
+        "Java",
+        "PostgreSQL",
+        "Spring"
+      ],
+      "resumo": "Nossa empresa Confidencial (vaga via Sylision): a empresa contratante não é nomeada neste anúncio. A seleção é conduzida pela Sylision. Descrição da vaga Atuacao em servicos de energia, no projeto de operacao e atendimento. O foco desta posicao e servicos transacionais e eventos, com Java e Spring Boot. O problema de negocio e tratamento de telemetria e acompanhamento de ocorrencias em campo. A se...",
+      "url": "https://github.com/soujava/vagas-java/issues/2001",
+      "data_iso": "2026-12-16"
+    },
     {
       "id": "gh-7038589915",
       "fonte": "GitHub (backend-br)",
