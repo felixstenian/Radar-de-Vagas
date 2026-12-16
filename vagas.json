@@ -1,7 +1,20 @@
 {
-  "ultima_atualizacao": "15/12/2026 às 08:31",
-  "total": 1,
+  "ultima_atualizacao": "16/12/2026 às 04:01",
+  "total": 2,
   "vagas": [
+    {
+      "id": "gh-7038589915",
+      "fonte": "GitHub (backend-br)",
+      "titulo": "[Remoto] Co-founder Técnico Backend (Concurso - R$ 30.000 + equity) - Stealth",
+      "senioridade": "Sênior",
+      "contrato": "PJ",
+      "tecnologias": [
+        "Geral"
+      ],
+      "resumo": "Sobre a empresa Startup em stealth, sediada no Brasil, que está construindo um time de agentes de IA para creators e empresas, com founders que já fundaram um unicórnio. Estamos escolhendo nosso co founder técnico por meio de um concurso. Site da empresa https://muse.ai/s/concurso agentes de ia pagina publica xjh6xixixu1z1xar/0819h2sRW U6cRBFRhU3uwBobY66XxeuLsNFCFBWK_c Descrição da vaga Prêmio: R$...",
+      "url": "https://github.com/backend-br/vagas/issues/12511",
+      "data_iso": "2026-12-15"
+    },
     {
       "id": "gh-6981471373",
       "fonte": "GitHub (soujava)",
